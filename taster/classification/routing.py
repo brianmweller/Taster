@@ -194,6 +194,13 @@ class Router:
                 # Low score — Storage
                 destinations.append("Storage")
 
+        # Once a burst has a Share pick, its borderline siblings are alternates, not open questions
+        alternates = self.config.classification.alternates_destination
+        if alternates and "Share" in destinations:
+            for i, dest in enumerate(destinations):
+                if dest == "Review" and classifications[i].get("is_appropriate") is not False:
+                    destinations[i] = alternates
+
         return destinations
 
     def _check_diversity_with_candidates(

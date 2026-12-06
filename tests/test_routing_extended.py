@@ -143,8 +143,45 @@ class TestBurstRouting:
             ],
         )
         assert result[0] == "Share"
-        assert result[1] == "Review"
-        assert result[2] == "Review"
+        # Runners-up of a burst that already has a Share pick are alternates
+        assert result[1] == "Storage"
+        assert result[2] == "Storage"
+
+    def test_mid_ranked_review_without_alternates(self, config):
+        config.classification.burst_rank_consider = 1
+        config.classification.alternates_destination = None
+        r = Router(config)
+
+        result = r.route_burst(
+            [Path("a.jpg"), Path("b.jpg")],
+            [
+                {"classification": "Share", "score": 5, "rank": 1},
+                {"classification": "Share", "score": 4, "rank": 2},
+            ],
+        )
+        assert result == ["Share", "Review"]
+
+    def test_review_stays_when_burst_has_no_share(self, config):
+        r = Router(config)
+        result = r.route_burst(
+            [Path("a.jpg"), Path("b.jpg")],
+            [
+                {"classification": "Review", "score": 3, "rank": 1},
+                {"classification": "Storage", "score": 2, "rank": 2},
+            ],
+        )
+        assert result == ["Review", "Storage"]
+
+    def test_inappropriate_sibling_stays_in_review(self, config):
+        r = Router(config)
+        result = r.route_burst(
+            [Path("a.jpg"), Path("b.jpg")],
+            [
+                {"classification": "Share", "score": 5, "rank": 1},
+                {"classification": "Share", "score": 4, "rank": 2, "is_appropriate": False},
+            ],
+        )
+        assert result == ["Share", "Review"]
 
     def test_low_ranked_storage(self, config):
         config.classification.burst_rank_consider = 1
@@ -190,7 +227,7 @@ class TestBurstRouting:
             embeddings=embeddings,
         )
         assert result[0] == "Share"
-        assert result[1] == "Review"  # Too similar, but score 4 >= review threshold
+        assert result[1] == "Storage"  # Too similar: an alternate of the Share pick
 
     def test_diversity_check_accepts_different(self, config):
         config.classification.enable_diversity_check = True

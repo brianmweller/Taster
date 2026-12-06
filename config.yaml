@@ -109,6 +109,17 @@ classification:
   circuit_breaker_error_rate: 0.5  # Abort if this fraction of the window failed (0 disables)
   error_destination: "Errors"      # Folder for files that failed classification (null = profile default)
 
+  # Share selectivity across bursts and shooting moments
+  verify_burst_winners: true         # Re-score burst Share candidates alone; keep the lower score
+  alternates_destination: "Storage"  # Runners-up of a burst that already has a Share pick (null = Review)
+  moment_gap_seconds: 0              # Photos closer than this form one moment for duplicate removal (0 = off; try 300)
+  moment_similarity_threshold: 0.95  # CLIP similarity at which two photos in a moment are "the same shot"
+  max_shares_per_moment: 3           # Most photos one moment can send to Share (0 = no limit)
+  max_video_shares_per_moment: 0     # Most videos one moment can send to Share (0 = no limit)
+  never_share_patterns:              # Filenames that can reach Review at most
+    - "Gemini_Generated_Image*"
+    - "Screenshot_*"
+
 # ============================= BURST DETECTION ====================================
 burst_detection:
   # Enable new burst detection (temporal + visual)
@@ -126,7 +137,7 @@ burst_detection:
 
   # Chunking for large bursts
   enable_chunking: true
-  chunk_size: 5               # Photos per chunk when processing large bursts
+  chunk_size: 10              # Photos per chunk when processing large bursts
 
 # ============================= DUPLICATE DETECTION ================================
 dedup:

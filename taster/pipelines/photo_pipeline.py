@@ -5,6 +5,7 @@ Extracts the core logic from taste_classify.py into a reusable pipeline class.
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Dict, List, Any, Optional
+import numpy as np
 from tqdm import tqdm
 
 from ..core.config import Config
@@ -18,6 +19,7 @@ from ..features.dedup_detector import DuplicateDetector
 from ..classification.prompt_builder import PromptBuilder
 from ..classification.classifier import MediaClassifier
 from ..classification.routing import Router
+from ..classification.moments import MomentLimiter
 from .base import ClassificationPipeline, ClassificationResult
 
 
@@ -34,6 +36,7 @@ class PhotoPipeline(ClassificationPipeline):
         super().__init__(config, profile)
         self.cache_manager = cache_manager
         self.gemini_client = gemini_client
+        self._embeddings: Dict[Path, np.ndarray] = {}  # CLIP vectors of classified images
 
     def collect_files(self, folder: Path) -> List[Path]:
         """Collect images from the folder."""
@@ -67,18 +70,45 @@ class PhotoPipeline(ClassificationPipeline):
         detector = BurstDetector(self.config.burst_detection)
         return detector.detect_bursts(files, embeddings)
 
-    def _classify_group(self, group, classifier):
+    def _classify_group(self, group, classifier, group_id):
         """Classify a single group (singleton or burst). Thread-safe."""
         if len(group) == 1:
             photo = group[0]
             classification = classifier.classify_singleton(photo, use_cache=True)
             return [{"path": photo, "burst_size": 1, "burst_index": -1, "classification": classification}]
-        else:
-            classifications = classifier.classify_burst(group, use_cache=True)
-            return [
-                {"path": photo, "burst_size": len(group), "burst_index": i, "classification": cls}
-                for i, (photo, cls) in enumerate(zip(group, classifications))
-            ]
+
+        burst_cfg = self.config.burst_detection
+        classifications = classifier.classify_burst(
+            group, use_cache=True,
+            enable_chunking=burst_cfg.enable_chunking, chunk_size=burst_cfg.chunk_size,
+        )
+        if self.config.classification.verify_burst_winners:
+            for photo, cls in zip(group, classifications):
+                self._verify_standalone(photo, cls, classifier)
+        return [
+            {"path": photo, "burst_size": len(group), "burst_index": i, "burst_group": group_id,
+             "classification": cls}
+            for i, (photo, cls) in enumerate(zip(group, classifications))
+        ]
+
+    def _verify_standalone(self, photo: Path, cls: Dict[str, Any], classifier) -> None:
+        """Re-score a burst Share candidate on its own and keep the lower score.
+
+        Ranking a burst inflates its winner: the best of a mediocre burst is often
+        scored share-worthy even though it would not be alone.
+        """
+        cfg = self.config.classification
+        if cls.get("is_error_fallback") or cls.get("classification") != "Share":
+            return
+        if (cls.get("rank") or 1) > cfg.burst_rank_consider or (cls.get("score") or 0) < cfg.share_threshold:
+            return
+        alone = classifier.classify_singleton(photo, use_cache=True)
+        if alone.get("is_error_fallback") or (alone.get("score") or 0) >= cls["score"]:
+            return
+        cls["burst_score"] = cls["score"]
+        cls["score"] = alone["score"]
+        cls["classification"] = alone.get("classification", cls["classification"])
+        cls["reasoning"] = f"{cls.get('reasoning', '')} [Alone: {alone.get('reasoning', '')}]"
 
     def classify(self, groups: List[List[Path]], features: Dict) -> List[Dict[str, Any]]:
         """Classify all photos using Gemini."""
@@ -99,7 +129,7 @@ class PhotoPipeline(ClassificationPipeline):
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
             futures = {
-                executor.submit(self._classify_group, group, classifier): idx
+                executor.submit(self._classify_group, group, classifier, idx): idx
                 for idx, group in enumerate(groups)
             }
             try:
@@ -115,17 +145,28 @@ class PhotoPipeline(ClassificationPipeline):
         return results
 
     def route(self, results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Route classified photos to destinations."""
+        """Route classified photos: singletons by threshold, bursts by rank + diversity."""
         router = Router(self.config, self.gemini_client, profile=self.profile)
 
+        bursts: Dict[Any, List[Dict[str, Any]]] = {}
         for result in results:
-            classification = result["classification"]
             if result.get("burst_size", 1) > 1:
-                # For burst photos, use singleton routing per-photo
-                # (burst routing is done at the group level in classify())
-                result["destination"] = router.route_singleton(classification)
+                key = result.get("burst_group", result["classification"].get("burst_id", id(result)))
+                bursts.setdefault(key, []).append(result)
             else:
-                result["destination"] = router.route_singleton(classification)
+                result["destination"] = router.route_singleton(result["classification"])
+
+        embeddings = self._embeddings
+        for members in bursts.values():
+            members.sort(key=lambda r: r["burst_index"])
+            paths = [r["path"] for r in members]
+            vectors = [embeddings.get(p) for p in paths]
+            burst_embeddings = np.stack(vectors) if all(v is not None for v in vectors) else None
+            destinations = router.route_burst(
+                paths, [r["classification"] for r in members], burst_embeddings
+            )
+            for r, dest in zip(members, destinations):
+                r["destination"] = dest
 
         return results
 
@@ -148,11 +189,13 @@ class PhotoPipeline(ClassificationPipeline):
             # Dedup: remove near-duplicates before classification (saves Gemini calls)
             images, features, dupe_results = self._dedup(images, features, output_folder, dry_run)
 
+            embeddings = features.get("embeddings")
+            if embeddings is not None:
+                self._embeddings = dict(zip(features["images"], embeddings))
+
             groups = self.group_files(images, features)
             results = self.classify(groups, features)
             routed = self.route(results)
-            if not dry_run:
-                self.move_files(routed, output_folder)
             image_result = ClassificationResult(
                 results=routed + dupe_results,
                 stats=self.compute_stats(routed + dupe_results),
@@ -169,7 +212,14 @@ class PhotoPipeline(ClassificationPipeline):
             else:
                 video_result = self._copy_videos(videos, output_folder, dry_run)
 
-        return image_result.merge(video_result)
+        # Share guards (never-share patterns, opt-in moment limits) across photos and videos, then copy once
+        combined = image_result.merge(video_result)
+        to_copy = [r for r in combined.results if not r.get("is_duplicate")]  # dupes were copied in _dedup
+        MomentLimiter(self.config, self._embeddings).apply(to_copy)
+        if not dry_run:
+            self.move_files(to_copy, output_folder)
+        combined.stats = self.compute_stats(combined.results)
+        return combined
 
     def _dedup(self, images, features, output_folder, dry_run):
         """Remove near-duplicate images, routing them to Storage."""
@@ -191,6 +241,7 @@ class PhotoPipeline(ClassificationPipeline):
                         "reasoning": "Near-duplicate (phash)",
                     },
                     "destination": "Storage",
+                    "is_duplicate": True,
                 }
                 for p in dupes
             ]
@@ -233,9 +284,6 @@ class PhotoPipeline(ClassificationPipeline):
                 executor.shutdown(wait=False, cancel_futures=True)
                 raise
 
-        if not dry_run:
-            self.move_files(results, output_folder)
-
         return ClassificationResult(
             results=results,
             stats=self.compute_stats(results),
@@ -252,9 +300,6 @@ class PhotoPipeline(ClassificationPipeline):
                 "classification": {"classification": "Videos", "confidence": None},
                 "destination": "Videos",
             })
-
-        if not dry_run:
-            self.move_files(results, output_folder)
 
         return ClassificationResult(
             results=results,

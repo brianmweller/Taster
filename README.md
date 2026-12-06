@@ -424,11 +424,13 @@ model:
   local_base_url: "http://localhost:11434/v1"
 
 classification:
-  share_threshold: 0.60       # Confidence threshold for top category
-  review_threshold: 0.35      # Below this → lowest category
+  share_threshold: 4          # Score (1-5) needed for Share
+  review_threshold: 3         # Score 3 → Review, <= 2 → Storage
   classify_videos: true
   parallel_photo_workers: 10  # Concurrent photo classification workers
-  parallel_video_workers: 10  # Concurrent video classification workers
+  parallel_video_workers: 2   # Concurrent video uploads (higher can time out)
+  verify_burst_winners: true  # Re-score burst Share picks on their own
+  moment_gap_seconds: 0       # Set to e.g. 300 to remove near-duplicates across a shooting moment
   classify_audio: true
   parallel_audio_workers: 10  # Concurrent audio classification workers
 
@@ -440,6 +442,7 @@ profiles:
 burst_detection:
   time_window_seconds: 10
   embedding_similarity_threshold: 0.92
+  chunk_size: 10              # Photos per AI call for large bursts
 
 document:
   max_file_size_mb: 50.0
@@ -481,6 +484,28 @@ MyFolder_sorted/
 ```
 
 For custom profiles, output folders match the profile's category names (e.g., `Strong/`, `Maybe/`, `Pass/`).
+
+<details>
+<summary><strong>How Share stays selective</strong></summary>
+
+One outing produces dozens of near-identical shots, and each burst's best shot competes for Share:
+
+1. **Bursts** (photos seconds apart that look alike) are ranked together; only the top 2 can reach Share, and a pick that looks too much like another pick is dropped.
+2. **Standalone check:** a burst's Share pick is re-scored on its own. Ranking inflates the best of a mediocre burst; the lower score wins (`verify_burst_winners`).
+3. **Alternates:** runners-up of a burst that already has a Share pick go to `alternates_destination` (Storage by default), so Review holds genuine judgment calls.
+4. **Moments (off by default):** set `moment_gap_seconds` (e.g. 300) to treat bursts and singles taken close together as one moment. Share then keeps the highest-scoring shots, drops near-duplicates of shots already kept (`moment_similarity_threshold`), and caps the count (`max_shares_per_moment`, `max_video_shares_per_moment`). On a hand-sorted test month this removed about as many photos you'd keep as ones you wouldn't, so it's opt-in.
+5. **Never share** files matching `never_share_patterns` (AI-generated renders, screenshots); they go to Review at most.
+
+**Measure it against your own picks.** Run Taster on photos you've already sorted, then compare with the folder you actually share from:
+
+```bash
+taster classify "path/to/already-sorted-month" --dry-run
+python evaluate_selections.py "path/to/already-sorted-month_sorted" --selected "path/to/your shared album"
+```
+
+It reports Share precision (how many picks you'd also choose) and recall (how many of your choices Taster found), per destination.
+
+</details>
 
 ---
 
@@ -574,6 +599,6 @@ pytest tests/ --cov=taster --cov-report=html     # With coverage
 
 Built with Google Gemini, OpenAI, Anthropic, OpenCLIP, sentence-transformers, FastAPI, MCP SDK, Gradio, and Claude Code.
 
-**Version:** 3.7.0 | **PyPI:** [`taster`](https://pypi.org/project/taster/) | **Last Updated:** October 2026
+**Version:** 3.8.0 | **PyPI:** [`taster`](https://pypi.org/project/taster/) | **Last Updated:** December 2026
 
 <p align="center">Built by <a href="https://github.com/brianmweller">@brianmweller</a></p>

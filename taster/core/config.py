@@ -89,6 +89,16 @@ class ClassificationConfig:
     circuit_breaker_window: int = 20          # Number of recent API calls to watch
     circuit_breaker_error_rate: float = 0.5   # Abort if this fraction of the window failed (0 disables)
     error_destination: Optional[str] = "Errors"  # Folder for error fallbacks (None = profile default category)
+    # Share selectivity across bursts and moments
+    verify_burst_winners: bool = True         # Re-score burst Share candidates standalone; keep the lower score
+    alternates_destination: Optional[str] = "Storage"  # Runners-up of a burst with a Share pick (None = leave in Review)
+    moment_gap_seconds: int = 0               # Photos closer than this form one moment for duplicate removal (0 = off)
+    moment_similarity_threshold: float = 0.95  # CLIP cosine at which two photos in a moment count as the same shot
+    max_shares_per_moment: int = 3            # Most photos one moment can send to Share (0 = no limit)
+    max_video_shares_per_moment: int = 0      # Most videos one moment can send to Share (0 = no limit)
+    never_share_patterns: List[str] = field(default_factory=lambda: [
+        "Gemini_Generated_Image*", "Screenshot_*"
+    ])
 
     def __post_init__(self):
         """Validate thresholds."""
@@ -108,6 +118,14 @@ class ClassificationConfig:
             raise ValueError(f"circuit_breaker_window must be >= 1, got {self.circuit_breaker_window}")
         if not 0.0 <= self.circuit_breaker_error_rate <= 1.0:
             raise ValueError(f"circuit_breaker_error_rate must be between 0 and 1, got {self.circuit_breaker_error_rate}")
+        if self.moment_gap_seconds < 0:
+            raise ValueError(f"moment_gap_seconds must be >= 0, got {self.moment_gap_seconds}")
+        if not 0.0 <= self.moment_similarity_threshold <= 1.0:
+            raise ValueError(f"moment_similarity_threshold must be between 0 and 1, got {self.moment_similarity_threshold}")
+        if self.max_shares_per_moment < 0:
+            raise ValueError(f"max_shares_per_moment must be >= 0, got {self.max_shares_per_moment}")
+        if self.max_video_shares_per_moment < 0:
+            raise ValueError(f"max_video_shares_per_moment must be >= 0, got {self.max_video_shares_per_moment}")
 
 
 @dataclass
