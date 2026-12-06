@@ -430,7 +430,8 @@ classification:
   parallel_photo_workers: 10  # Concurrent photo classification workers
   parallel_video_workers: 2   # Concurrent video uploads (higher can time out)
   verify_burst_winners: true  # Re-score burst Share picks on their own
-  moment_gap_seconds: 0       # Set to e.g. 300 to remove near-duplicates across a shooting moment
+  moment_gap_seconds: 300     # Photos closer than this form one shooting moment
+  max_shares_per_moment: 5    # Share cap per moment (bursts are capped at 2)
   classify_audio: true
   parallel_audio_workers: 10  # Concurrent audio classification workers
 
@@ -493,7 +494,7 @@ One outing produces dozens of near-identical shots, and each burst's best shot c
 1. **Bursts** (photos seconds apart that look alike) are ranked together; only the top 2 can reach Share, and a pick that looks too much like another pick is dropped.
 2. **Standalone check:** a burst's Share pick is re-scored on its own. Ranking inflates the best of a mediocre burst; the lower score wins (`verify_burst_winners`).
 3. **Alternates:** runners-up of a burst that already has a Share pick go to `alternates_destination` (Storage by default), so Review holds genuine judgment calls.
-4. **Moments (off by default):** set `moment_gap_seconds` (e.g. 300) to treat bursts and singles taken close together as one moment. Share then keeps the highest-scoring shots, drops near-duplicates of shots already kept (`moment_similarity_threshold`), and caps the count (`max_shares_per_moment`, `max_video_shares_per_moment`). On a hand-sorted test month this removed about as many photos you'd keep as ones you wouldn't, so it's opt-in.
+4. **Moments:** bursts and singles within `moment_gap_seconds` (5 minutes) of each other form one shooting moment, and Share keeps at most `max_shares_per_moment` (5) of its highest-scoring photos; the rest go to `alternates_destination`. Videos can be capped separately (`max_video_shares_per_moment`, off by default). Optionally, lower `moment_similarity_threshold` below 1.0 (e.g. 0.95) to also drop near-duplicates of shots already kept; on a hand-sorted test month that removed about as many photos you'd keep as ones you wouldn't, so it's off.
 5. **Never share** files matching `never_share_patterns` (AI-generated renders, screenshots); they go to Review at most.
 
 **Measure it against your own picks.** Run Taster on photos you've already sorted, then compare with the folder you actually share from:
@@ -599,6 +600,6 @@ pytest tests/ --cov=taster --cov-report=html     # With coverage
 
 Built with Google Gemini, OpenAI, Anthropic, OpenCLIP, sentence-transformers, FastAPI, MCP SDK, Gradio, and Claude Code.
 
-**Version:** 3.8.0 | **PyPI:** [`taster`](https://pypi.org/project/taster/) | **Last Updated:** December 2026
+**Version:** 3.8.1 | **PyPI:** [`taster`](https://pypi.org/project/taster/) | **Last Updated:** December 2026
 
 <p align="center">Built by <a href="https://github.com/brianmweller">@brianmweller</a></p>

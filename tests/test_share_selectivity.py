@@ -13,14 +13,27 @@ from taster.pipelines.photo_pipeline import PhotoPipeline
 @pytest.fixture
 def config():
     config = load_config(Path("config.yaml"))
-    config.classification.moment_gap_seconds = 300  # moment limits are opt-in
+    config.classification.moment_similarity_threshold = 0.95  # near-duplicate removal is opt-in
     return config
 
 
-def test_moment_limits_off_and_verification_on_by_default():
+def test_default_share_limits():
+    c = load_config(Path("config.yaml")).classification
+    assert c.burst_rank_consider == 2          # at most 2 Shares per burst
+    assert c.moment_gap_seconds == 300         # moments on
+    assert c.max_shares_per_moment == 5        # at most 5 Shares per moment
+    assert c.moment_similarity_threshold == 1.0  # near-duplicate removal off
+    assert c.verify_burst_winners is True
+
+
+def test_default_settings_cap_without_dropping_duplicates():
     config = load_config(Path("config.yaml"))
-    assert config.classification.moment_gap_seconds == 0
-    assert config.classification.verify_burst_winners is True
+    names = [f"20261115_1312{i:02d}.jpg" for i in range(7)]
+    same = np.array([1.0, 0.0, 0.0])  # identical shots: would be duplicates if removal were on
+    results = [_r(n, "Share", score=5 if i < 2 else 4) for i, n in enumerate(names)]
+    MomentLimiter(config, {Path(n): same for n in names}).apply(results)
+    assert sum(r["destination"] == "Share" for r in results) == 5
+    assert all(r["destination"] == "Share" for r in results[:2])  # highest scores kept
 
 
 def _unit(*v):

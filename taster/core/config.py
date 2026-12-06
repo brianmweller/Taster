@@ -92,9 +92,9 @@ class ClassificationConfig:
     # Share selectivity across bursts and moments
     verify_burst_winners: bool = True         # Re-score burst Share candidates standalone; keep the lower score
     alternates_destination: Optional[str] = "Storage"  # Runners-up of a burst with a Share pick (None = leave in Review)
-    moment_gap_seconds: int = 0               # Photos closer than this form one moment for duplicate removal (0 = off)
-    moment_similarity_threshold: float = 0.95  # CLIP cosine at which two photos in a moment count as the same shot
-    max_shares_per_moment: int = 3            # Most photos one moment can send to Share (0 = no limit)
+    moment_gap_seconds: int = 300             # Photos closer than this form one shooting moment (0 = off)
+    moment_similarity_threshold: float = 1.0  # CLIP cosine at which two shots count as duplicates (1.0 = off; try 0.95)
+    max_shares_per_moment: int = 5            # Most photos one moment can send to Share (0 = no limit)
     max_video_shares_per_moment: int = 0      # Most videos one moment can send to Share (0 = no limit)
     never_share_patterns: List[str] = field(default_factory=lambda: [
         "Gemini_Generated_Image*", "Screenshot_*"

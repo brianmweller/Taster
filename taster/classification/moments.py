@@ -5,9 +5,9 @@ minutes of shooting) splits into many bursts, and each burst's winner can be
 routed to Share on its own. This module looks across bursts:
 
 1. Groups photos/videos into moments by capture time (gaps <= moment_gap_seconds).
-2. Within a moment, keeps Share picks in score order and demotes a photo that is
-   visually near-identical (CLIP cosine >= moment_similarity_threshold) to one
-   already kept, plus anything over the per-moment caps.
+2. Within a moment, keeps Share picks in score order and demotes anything over
+   the per-moment caps. Optionally (moment_similarity_threshold < 1.0) also
+   demotes a photo near-identical to one already kept.
 3. Moves Review photos that are near-identical to a kept Share photo to the
    alternates destination, so Review holds genuine judgment calls.
 4. Never shares files matching never_share_patterns (AI renders, screenshots).
@@ -105,6 +105,8 @@ class MomentLimiter:
         return [m for m in moments if len(m) > 1]
 
     def _similar(self, a: Path, b: Path) -> bool:
+        if self.cfg.moment_similarity_threshold >= 1.0:
+            return False  # near-duplicate removal off; only the caps apply
         ea, eb = self.embeddings.get(a), self.embeddings.get(b)
         if ea is None or eb is None:
             return False
